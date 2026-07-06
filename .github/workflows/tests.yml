@@ -1,0 +1,39 @@
+name: Tests
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "pipeline/**"
+      - "Product/**"
+      - "requirements.txt"
+      - ".github/workflows/tests.yml"
+
+jobs:
+  test:
+    name: Test on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pytest
+
+      - name: Run test suite
+        run: python -m pytest -q
+
+      - name: Synthetic smoke test
+        run: |
+          python pipeline/generate_test_data.py
+          python pipeline/spif_evaluator.py pipeline/test_data/cad_bump.stl pipeline/test_data/scan_simulated.ply -o results/ci_smoke_test --run-id ci_smoke_test

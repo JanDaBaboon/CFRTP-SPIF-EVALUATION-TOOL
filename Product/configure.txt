@@ -1,0 +1,142 @@
+# CFRTP SPIF Evaluator configuration
+# Edit the values after "=" and save this file before clicking Evaluate.
+# Lines starting with "#" are comments. They do not affect the run.
+# Use "auto" for optional values that should be inferred from the CAD/scan.
+# True/false values accept true/false, yes/no, on/off, or 1/0.
+# Choice comments list the exact words that are allowed.
+
+[geometry]
+# Target forming height. Choices: auto or a number in mm.
+# Use auto unless the CAD height is known to be wrong.
+bump_height_mm = auto
+
+# Choices: bump_only or bump_and_sheet.
+# bump_only is recommended for CFRTP forming quality.
+# bump_and_sheet also measures the flat sheet area and is mainly for debugging.
+analysis_scope = bump_only
+
+# Extra crop space around the detected forming region, in mm.
+crop_safety_margin_mm = 5.0
+
+# Extra XY margin around the CAD formed-region footprint, in mm.
+bump_xy_footprint_margin_mm = 1.0
+
+# Point spacing after downsampling, in mm. Smaller = more detail but slower.
+# Suggested: 0.1 for final runs, 0.25 for quick checks.
+voxel_size_mm = 0.1
+
+[filtering]
+# Choices: true or false.
+# Use false for normal one-sided scans. Use true only when the scan mesh is
+# watertight and hole filling should not be treated as missing data.
+assume_holes_filled = false
+
+# Expected scanner noise, in mm. This affects interpretation text, not CAD fit.
+scanner_noise_mm = 0.25
+
+# Points farther than this signed distance from CAD are treated as outliers.
+max_deviation_mm = 2.5
+
+[sheet_and_alignment]
+# Choices: auto, sheet_plane, or legacy_z.
+# auto is recommended. sheet_plane forces sheet-plane leveling. legacy_z uses
+# the old assumption that CAD and scan already use Z as the forming axis.
+geometry_axis_mode = auto
+
+# Choices: outer_ring or robust.
+# outer_ring is recommended when the scan includes jig/fixture geometry.
+# robust can work for cleaner cropped scans with little extra geometry.
+sheet_plane_fit = outer_ring
+
+# Percentile used to choose high formed-region points for alignment.
+# Suggested range: 90 to 98. Higher focuses more on the crown/apex.
+alignment_sheet_percentile = 95.0
+
+# Extra clearance above the sheet reference for alignment points, in mm.
+alignment_sheet_clearance_mm = 0.20
+
+# Percentile used for sheet Z anchoring. 50 = median.
+sheet_anchor_percentile = 50.0
+
+# Reject a post-ICP sheet Z snap when the candidate ring is not flat enough,
+# in mm. This is the main check. A genuine flat sheet has a small Z spread; a
+# sloped formed wall mistaken for the sheet has a large Z spread and is
+# rejected. This protects cup/frustum scans while still letting an
+# under-formed part snap down to its true sheet level.
+post_icp_sheet_snap_max_ring_flatness_mm = 0.90
+
+# Reject post-ICP sheet Z snaps larger than this, in mm. This is only a
+# gross-error guard after the flatness check above; keep it generous.
+post_icp_sheet_snap_max_abs_mm = 6.0
+
+# Legacy setting. Kept for older runs/diagnostics only; it no longer affects
+# whether a sheet Z snap is accepted.
+post_icp_sheet_snap_max_rmse_increase_mm = 0.25
+
+# Choices: true or false. true prevents ICP from drifting the part sideways.
+icp_lock_xy = true
+
+# Choices: true or false. true recenters the final formed region after ICP.
+post_icp_centroid_snap = true
+
+[outputs]
+# Choices: true or false. Recommended true; shows the whole alignment process.
+make_alignment_process_gif = true
+
+# Choices: true or false. Optional rotating heatmap GIF; usually not needed.
+make_rotation_gif = false
+
+# Choices: true or false. Recommended true; gives next forming setup hint.
+make_setup_suggestion = true
+
+# Choices: true or false. true saves extra debugging files and can be slower.
+save_debug_diagnostics = false
+
+# Choices: true or false. These only change visual orientation in the outputs.
+visualization_mirror_x = true
+visualization_mirror_y = true
+
+[setup_suggestion]
+# Search radius for possible X/Y forming setup correction, in mm.
+process_shift_search_mm = 3.0
+
+# Step size for the setup search, in mm. Smaller = slower but finer.
+process_shift_step_mm = 0.25
+
+# Number of scan points sampled for setup search. Larger = slower.
+process_shift_sample_points = 20000
+
+# Do not report setup moves smaller than this, in mm.
+process_shift_min_recommend_mm = 0.10
+
+# Choices: auto, -1, or 1.
+# auto uses the scan-flip forming direction. Use -1 or 1 if your fixture axes
+# are reversed from the default forming setup hint.
+setup_machine_x_sign = auto
+setup_machine_y_sign = auto
+
+[display_targets]
+# These target bands only change green/amber/red display colors and target text.
+# They do not change the measured geometry.
+
+# For mm targets, green_max is the good limit and amber_max is the warning
+# limit. Values above amber_max are red.
+target_rmse_green_max_mm = 1.5
+target_rmse_amber_max_mm = 2.5
+target_p95_green_max_mm = 2.5
+target_p95_amber_max_mm = 3.5
+target_mean_abs_green_max_mm = 1.0
+target_mean_abs_amber_max_mm = 1.75
+target_mean_signed_green_max_abs_mm = 1.0
+target_mean_signed_amber_max_abs_mm = 1.75
+target_forming_depth_green_max_abs_mm = 0.5
+target_forming_depth_amber_max_abs_mm = 1.5
+target_icp_rmse_green_max_mm = 1.5
+target_icp_rmse_amber_max_mm = 2.5
+
+# For percent targets, green_min is the good minimum and amber_min is the
+# warning minimum. Values below amber_min are red. Write 70 for 70 percent.
+target_within_0_5mm_green_min_percent = 70
+target_within_0_5mm_amber_min_percent = 45
+target_within_1mm_green_min_percent = 85
+target_within_1mm_amber_min_percent = 65

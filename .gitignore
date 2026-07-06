@@ -1,0 +1,50 @@
+# --- Big binary data (never commit raw scans) ---
+data/**
+!data/README.md
+
+# Raw STL/PLY scans stay out of git everywhere.
+*.stl
+*.ply
+*.asc
+*.xyz
+# Exception: small example/test STLs in pipeline/test_data are OK
+!pipeline/test_data/*.stl
+
+# --- Run outputs (regenerable; keep your own results out of the tool repo) ---
+/results/
+
+# --- Python ---
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# --- OS / editor junk ---
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*~
+
+# --- Office temp files ---
+~$*.docx
+~$*.xlsx
+~$*.pptx
+
+# --- Logs and one-offs ---
+*.log
+scratch/
+tmp/
+
+# --- Product app run outputs ---
+/Product/results/*
+!/Product/results/.gitkeep
+/Product/build/
+/Product/dist/
+/Product/release/
