@@ -43,7 +43,7 @@ if sys.platform == "win32":
             except (ValueError, OSError):
                 pass
 
-__version__ = "0.9.22"
+__version__ = "0.9.23"
 
 
 def _bounds(pts: np.ndarray) -> dict:
@@ -100,11 +100,12 @@ class Config:
     # cup) has its base genuinely floated several mm up by ICP, so the correct
     # anchor is large AND increases point-to-surface RMSE. Flatness is shape
     # agnostic: it works for bumps, frustums, pyramids, and cups alike.
-    # Threshold basis: genuine surrounding sheets seen in our batches have a
-    # ring IQR <= 0.76 mm (frustum specimens <= 0.56; the densest bump sheet 0.76),
-    # while a formed wall caught in the ring spans the wall slope across the
-    # ring width (~1.3 mm IQR for a 30 deg wall and up). 0.90 sits between with
-    # margin for scan noise.
+    # Threshold basis (revised v0.9.23): flatness is now measured about the
+    # ring's own best-fit plane, so residual sheet tilt no longer inflates it.
+    # On that basis every genuine sheet seen in our batches sits at <= 0.62 mm
+    # (frustum specimens <= 0.56; the freeform sheets 0.04-0.62), while a
+    # formed wall caught in the ring is non-planar and stays well above 1 mm.
+    # 0.90 sits between with margin for scan noise.
     post_icp_sheet_snap_max_ring_flatness_mm: float = 0.90
     post_icp_sheet_snap_max_abs_mm: float = 6.0
     # Retained for diagnostics/back-compat; no longer gates acceptance.
@@ -1061,6 +1062,38 @@ def yaw_search_transform(scan_pts: np.ndarray, cad_samples: np.ndarray,
         transforms[float(ang)] = compose_transforms(T_icp_short, T_yaw)
     best = min(scores, key=scores.get)
     return best, transforms[best], {"icp_rmse_by_angle": scores, "best_angle_deg": best}
+
+
+def sheet_ring_flatness(ring_xyz: np.ndarray) -> tuple[float, float]:
+    """Return (flatness_mm, raw_iqr_mm) for a candidate sheet ring.
+
+    Flatness is the robust Z spread *about the ring's own best-fit plane*, not
+    about horizontal. A real surrounding sheet is planar even when it sits at a
+    small residual tilt, and detrending never removes that tilt completely: the
+    freeform sheets in our batches sit at 1.6-5.5 deg, which puts 1.3-4.5 mm
+    of Z span across the 47 mm ring purely from tilt. Measuring the spread about
+    horizontal therefore reads a perfectly flat but slightly tilted sheet as
+    "not flat" and throws away a valid anchor. Removing the plane first keeps
+    the test aimed at what it is meant to catch -- a curved/sloped formed wall
+    mistaken for the sheet, which stays large after a plane fit because a cone
+    or bump wall is not planar.
+
+    The raw (about-horizontal) IQR is returned alongside for diagnostics.
+    """
+    z = np.asarray(ring_xyz[:, 2], float)
+    raw = float(np.percentile(z, 75) - np.percentile(z, 25))
+    if len(ring_xyz) < 3:
+        return raw, raw
+    A = np.column_stack([ring_xyz[:, 0], ring_xyz[:, 1], np.ones(len(ring_xyz))])
+    try:
+        coef, *_ = np.linalg.lstsq(A, z, rcond=None)
+    except np.linalg.LinAlgError:
+        return raw, raw
+    residual = z - A @ coef
+    flat = float(np.percentile(residual, 75) - np.percentile(residual, 25))
+    if not np.isfinite(flat):
+        return raw, raw
+    return flat, raw
 
 
 def should_accept_sheet_snap(candidate_dz: float,
@@ -3022,13 +3055,15 @@ def evaluate(cad_path: str, scan_path: str, output_dir: str,
     post_sheet_snap_reject_reason = "no_candidate"
     post_sheet_candidate_rmse = float("nan")
     sheet_ring_flatness_mm = float("nan")
+    sheet_ring_raw_iqr_mm = float("nan")
     if post_ring.sum() >= 50:
-        _ring_z = scan_aligned[post_ring, 2]
+        _ring_xyz = scan_aligned[post_ring]
+        _ring_z = _ring_xyz[:, 2]
         post_sheet_z = float(np.percentile(_ring_z, cfg.sheet_anchor_percentile))
-        # Robust Z spread (IQR) of the ring: small for a genuine flat sheet,
-        # large for a sloped formed wall mistaken for the sheet.
-        sheet_ring_flatness_mm = float(
-            np.percentile(_ring_z, 75) - np.percentile(_ring_z, 25))
+        # Robust Z spread of the ring about its own best-fit plane: small for a
+        # genuine flat sheet (tilted or not), large for a sloped/curved formed
+        # wall mistaken for the sheet. See sheet_ring_flatness().
+        sheet_ring_flatness_mm, sheet_ring_raw_iqr_mm = sheet_ring_flatness(_ring_xyz)
         post_sheet_method = (f"cad_frame_ring_p{cfg.sheet_anchor_percentile:g}"
                              f"_{ring_inner:.1f}-{effective_roi:.1f}mm"
                              f"_n{int(post_ring.sum())}")
@@ -3082,6 +3117,7 @@ def evaluate(cad_path: str, scan_path: str, output_dir: str,
     icp_info["post_icp_sheet_candidate_snap_dz_mm"] = float(sheet_snap_candidate_dz)
     icp_info["post_icp_sheet_candidate_rmse"] = float(post_sheet_candidate_rmse)
     icp_info["post_icp_sheet_ring_flatness_mm"] = float(sheet_ring_flatness_mm)
+    icp_info["post_icp_sheet_ring_raw_iqr_mm"] = float(sheet_ring_raw_iqr_mm)
     icp_info["post_icp_sheet_snap_accepted"] = bool(post_sheet_snap_accepted)
     icp_info["post_icp_sheet_snap_reject_reason"] = post_sheet_snap_reject_reason
     icp_info["post_icp_sheet_snap_dz_mm"] = float(sheet_snap_dz)

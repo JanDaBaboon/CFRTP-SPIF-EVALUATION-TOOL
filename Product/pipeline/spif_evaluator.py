@@ -44,7 +44,7 @@ if sys.platform == "win32":
             except (ValueError, OSError):
                 pass
 
-__version__ = "0.9.22"
+__version__ = "0.9.23"
 
 
 def _bounds(pts: np.ndarray) -> dict:
@@ -1367,6 +1367,38 @@ def yaw_search_transform(scan_pts: np.ndarray, cad_samples: np.ndarray,
         transforms[float(ang)] = compose_transforms(T_icp_short, T_yaw)
     best = min(scores, key=scores.get)
     return best, transforms[best], {"icp_rmse_by_angle": scores, "best_angle_deg": best}
+
+
+def sheet_ring_flatness(ring_xyz: np.ndarray) -> tuple[float, float]:
+    """Return (flatness_mm, raw_iqr_mm) for a candidate sheet ring.
+
+    Flatness is the robust Z spread *about the ring's own best-fit plane*, not
+    about horizontal. A real surrounding sheet is planar even when it sits at a
+    small residual tilt, and detrending never removes that tilt completely: the
+    freeform sheets in our batches sit at 1.6-5.5 deg, which puts 1.3-4.5 mm
+    of Z span across the 47 mm ring purely from tilt. Measuring the spread about
+    horizontal therefore reads a perfectly flat but slightly tilted sheet as
+    "not flat" and throws away a valid anchor. Removing the plane first keeps
+    the test aimed at what it is meant to catch -- a curved/sloped formed wall
+    mistaken for the sheet, which stays large after a plane fit because a cone
+    or bump wall is not planar.
+
+    The raw (about-horizontal) IQR is returned alongside for diagnostics.
+    """
+    z = np.asarray(ring_xyz[:, 2], float)
+    raw = float(np.percentile(z, 75) - np.percentile(z, 25))
+    if len(ring_xyz) < 3:
+        return raw, raw
+    A = np.column_stack([ring_xyz[:, 0], ring_xyz[:, 1], np.ones(len(ring_xyz))])
+    try:
+        coef, *_ = np.linalg.lstsq(A, z, rcond=None)
+    except np.linalg.LinAlgError:
+        return raw, raw
+    residual = z - A @ coef
+    flat = float(np.percentile(residual, 75) - np.percentile(residual, 25))
+    if not np.isfinite(flat):
+        return raw, raw
+    return flat, raw
 
 
 def should_accept_sheet_snap(candidate_dz: float,
@@ -4088,22 +4120,24 @@ def evaluate(cad_path: str, scan_path: str, output_dir: str,
     post_sheet_snap_reject_reason = "no_candidate"
     post_sheet_candidate_rmse = float("nan")
     sheet_ring_flatness_mm = float("nan")
+    sheet_ring_raw_iqr_mm = float("nan")
     if sheet_ring.sum() >= 50:
-        _ring_z = scan_aligned[sheet_ring, 2]
+        _ring_xyz = scan_aligned[sheet_ring]
+        _ring_z = _ring_xyz[:, 2]
         post_sheet_z = float(np.percentile(_ring_z, cfg.sheet_anchor_percentile))
-        # Robust Z spread (IQR) of the candidate ring: small for a genuine flat
-        # sheet, large for a sloped formed wall mistaken for the sheet.
-        sheet_ring_flatness_mm = float(
-            np.percentile(_ring_z, 75) - np.percentile(_ring_z, 25))
+        # Robust Z spread of the candidate ring about its own best-fit plane:
+        # small for a genuine flat sheet (tilted or not), large for a
+        # sloped/curved formed wall. See sheet_ring_flatness().
+        sheet_ring_flatness_mm, sheet_ring_raw_iqr_mm = sheet_ring_flatness(_ring_xyz)
         post_sheet_method = (f"scan_frame_ring_p{cfg.sheet_anchor_percentile:g}"
                              f"_n{int(sheet_ring.sum())}")
     else:
         _ring_z = scan_aligned[:, 2]
         post_sheet_z = float(np.percentile(_ring_z, 25.0))
-        # No genuine sheet ring: the whole-cloud IQR is large, so the flatness
-        # gate below rejects the snap and ICP's Z fit is trusted.
-        sheet_ring_flatness_mm = float(
-            np.percentile(_ring_z, 75) - np.percentile(_ring_z, 25))
+        # No genuine sheet ring: the whole-cloud spread is large, so the
+        # flatness gate below rejects the snap and ICP's Z fit is trusted.
+        sheet_ring_flatness_mm, sheet_ring_raw_iqr_mm = sheet_ring_flatness(
+            scan_aligned)
         post_sheet_method = "global_p25_fallback"
     sheet_snap_candidate_dz = cad_sheet_z - post_sheet_z
     if len(scan_align_aligned):
@@ -4151,6 +4185,7 @@ def evaluate(cad_path: str, scan_path: str, output_dir: str,
     icp_info["post_icp_sheet_candidate_snap_dz_mm"] = float(sheet_snap_candidate_dz)
     icp_info["post_icp_sheet_candidate_rmse"] = float(post_sheet_candidate_rmse)
     icp_info["post_icp_sheet_ring_flatness_mm"] = float(sheet_ring_flatness_mm)
+    icp_info["post_icp_sheet_ring_raw_iqr_mm"] = float(sheet_ring_raw_iqr_mm)
     icp_info["post_icp_sheet_snap_accepted"] = bool(post_sheet_snap_accepted)
     icp_info["post_icp_sheet_snap_reject_reason"] = post_sheet_snap_reject_reason
     icp_info["post_icp_sheet_snap_dz_mm"] = float(sheet_snap_dz)

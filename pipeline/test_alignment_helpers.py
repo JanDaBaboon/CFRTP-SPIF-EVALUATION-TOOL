@@ -17,6 +17,7 @@ from spif_evaluator import (
     points_near_projected_footprint,
     robust_dominant_plane,
     should_accept_sheet_snap,
+    sheet_ring_flatness,
     translation_transform,
     yaw_rotation_transform,
 )
@@ -268,6 +269,36 @@ def test_normalize_cad_axes_handles_y_up_and_keeps_z_up_unchanged():
     assert out2 is zup
 
 
+def test_sheet_ring_flatness_ignores_tilt_but_catches_a_formed_wall():
+    """A flat sheet that merely sits tilted must stay anchorable (v0.9.23).
+
+    Before v0.9.23 flatness was the Z spread about horizontal, so a genuinely
+    flat sheet at a couple of degrees of residual tilt measured ~1 mm and the
+    snap was rejected as "sheet_ring_not_flat". That silently removed the sheet
+    anchor from part of a specimen batch while keeping it on the rest, which
+    made their wall metrics differ by ~1 mm for a reason that had nothing to do
+    with forming.
+    """
+    rng = np.random.default_rng(0)
+    x = rng.uniform(-24.0, 24.0, 4000)
+    y = rng.uniform(-24.0, 24.0, 4000)
+
+    # Flat sheet at ~2.3 deg of tilt plus scan noise.
+    tilted = 0.04 * x + 0.01 * y + rng.normal(0.0, 0.05, 4000)
+    flat, raw = sheet_ring_flatness(np.column_stack([x, y, tilted]))
+    assert raw > 0.90, f"tilt should inflate the raw spread, got {raw:.3f}"
+    assert flat < 0.30, f"a tilted flat sheet must read flat, got {flat:.3f}"
+    accepted, reason = should_accept_sheet_snap(-2.0, flat, 6.0, 0.90)
+    assert accepted, reason
+
+    # A conical formed wall caught in the ring is not planar and must be caught.
+    wall = 0.6 * np.hypot(x, y) + rng.normal(0.0, 0.05, 4000)
+    flat_w, _ = sheet_ring_flatness(np.column_stack([x, y, wall]))
+    assert flat_w > 1.0, f"a formed wall must not read flat, got {flat_w:.3f}"
+    accepted_w, reason_w = should_accept_sheet_snap(-2.0, flat_w, 6.0, 0.90)
+    assert not accepted_w and reason_w == "sheet_ring_not_flat"
+
+
 if __name__ == "__main__":
     test_compose_transforms_matches_sequential_application()
     test_extract_active_cad_surface_removes_only_flat_sheet_faces()
@@ -281,4 +312,5 @@ if __name__ == "__main__":
     test_rotation_matrix_maps_src_to_dst()
     test_dominant_plane_detection_and_normalization()
     test_normalize_cad_axes_handles_y_up_and_keeps_z_up_unchanged()
+    test_sheet_ring_flatness_ignores_tilt_but_catches_a_formed_wall()
     print("PASS: alignment helper tests")
